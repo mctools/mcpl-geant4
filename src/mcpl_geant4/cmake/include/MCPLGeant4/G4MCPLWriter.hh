@@ -85,10 +85,11 @@ class G4MCPLWriter : public G4VSensitiveDetector
     //describing the new behaviour):
     virtual G4bool ProcessHits(G4Step * step,G4TouchableHistory*);
 
-    //Counts the events and the weights of their primary particles, written to
-    //the file as stat:sum:geant4_nevts and stat:sum:initial_geant4_weights
-    //(derived classes overriding it must call it):
-    virtual void Initialize(G4HCofThisEvent*);
+    //Called by Geant4 at the start of each event. It adds the weights of the
+    //primary particles of the event to stat:sum:initial_geant4_weights, and
+    //then calls InitializeEvent, which derived classes can override instead:
+    void Initialize(G4HCofThisEvent*) final;
+    virtual void InitializeEvent(G4HCofThisEvent*) {}
 
     //If desired, custom flags in the form of a 32bit integer can be stored in
     //the mcpl output along with each particle. To do so, override the next two
@@ -108,14 +109,21 @@ class G4MCPLWriter : public G4VSensitiveDetector
     G4MCPLWriter& operator=(const G4MCPLWriter&);
     G4MCPLWriter(const G4MCPLWriter&);
     void Store(const G4Step *, const G4StepPoint *);
+    class StateObserver;
+    friend class StateObserver;
+    StateObserver * m_observer = nullptr;
     mcpl_outfile_t m_f;
     mcpl_particle_t * m_p;
     bool m_store_polarisation;
     bool m_store_userflags;
     bool m_gzip;
     bool m_userflags_decided = false;
-    std::uint64_t m_nevts = 0;
+    std::uint64_t m_nevts = 0;//events seen by Initialize
+    std::uint64_t m_nevts_geant4 = 0;//events of the ended runs, from Geant4
     double m_sumweights = 0.0;
+    bool m_checked_at_quit = false;
+    bool m_registered_at_quit = false;
+    bool m_active_at_quit = false;
 };
 
 #endif

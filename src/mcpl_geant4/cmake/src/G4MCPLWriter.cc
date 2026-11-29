@@ -24,6 +24,11 @@
 #include "G4Event.hh"
 #include "G4EventManager.hh"
 #include "G4PrimaryVertex.hh"
+#include "G4Run.hh"
+#include "G4RunManager.hh"
+#include "G4SDManager.hh"
+#include "G4StateManager.hh"
+#include "G4VStateDependent.hh"
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -44,6 +49,47 @@ namespace {
     return std::filesystem::exists( std::filesystem::symlink_status( path, ec ) );
   }
 }
+
+//Follows the state of Geant4 (in the thread of the writer): at the end of each
+//run it adds the number of events of the run to m_nevts_geant4, and when the
+//run manager is deleted (which starts with the Quit state, before the
+//sensitive detectors are deleted) it checks that the writer is registered with
+//the G4SDManager and active:
+class G4MCPLWriter::StateObserver : public G4VStateDependent {
+public:
+  StateObserver( G4MCPLWriter * w ) : m_w(w) {}
+  //The G4StateManager deletes its observers when it is deleted itself, which
+  //can happen before the writer is deleted:
+  ~StateObserver() override
+  {
+    if ( m_w )
+      m_w->m_observer = nullptr;
+  }
+  void Detach() { m_w = nullptr; }
+  G4bool Notify( G4ApplicationState cur ) override
+  {
+    if ( !m_w )
+      return true;
+    //(called before the state changes to cur):
+    const G4ApplicationState prev = G4StateManager::GetStateManager()->GetCurrentState();
+    if ( cur == G4State_Idle
+         && ( prev == G4State_GeomClosed || prev == G4State_EventProc ) ) {
+      auto rm = G4RunManager::GetRunManager();
+      const G4Run * run = ( rm ? rm->GetCurrentRun() : nullptr );
+      if ( run && run->GetNumberOfEvent() > 0 )
+        m_w->m_nevts_geant4 += (std::uint64_t)run->GetNumberOfEvent();
+    } else if ( cur == G4State_Quit && !m_w->m_checked_at_quit ) {
+      m_w->m_checked_at_quit = true;
+      auto sdm = G4SDManager::GetSDMpointerIfExist();
+      m_w->m_registered_at_quit
+        = ( sdm && sdm->FindSensitiveDetector( m_w->GetFullPathName(), false ) == m_w );
+      m_w->m_active_at_quit = m_w->isActive();
+    }
+    return true;
+  }
+private:
+  G4MCPLWriter * m_w;
+};
 
 G4MCPLWriter::G4MCPLWriter( const G4String& outputFile,
                             const G4String& name )
@@ -91,15 +137,47 @@ G4MCPLWriter::G4MCPLWriter( const G4String& outputFile,
                         " the sum of the weights of their primary particles" );
   mcpl_hdr_add_stat_sum( m_f, "geant4_nevts", -1.0 );
   mcpl_hdr_add_stat_sum( m_f, "initial_geant4_weights", -1.0 );
+
+  m_observer = new StateObserver( this );
 }
 
 G4MCPLWriter::~G4MCPLWriter()
 {
-  mcpl_hdr_add_stat_sum( m_f, "geant4_nevts", (double)m_nevts );
+  if ( m_observer ) {
+    m_observer->Detach();
+    delete m_observer;
+  }
+  //The number of events is the one from Geant4. The weights are only known if
+  //Initialize saw all of these events:
+  double nevts = (double)m_nevts_geant4;
+  double sumweights = m_sumweights;
+  if ( m_nevts != m_nevts_geant4 ) {
+    std::ostringstream msg;
+    if ( m_nevts > m_nevts_geant4 ) {
+      //Should not happen, but then the number of events is not reliable:
+      msg << "The writer saw " << m_nevts << " events, but Geant4 reported only "
+          << m_nevts_geant4 << ", so geant4_nevts and";
+      nevts = -1.0;
+    } else {
+      msg << "Geant4 simulated " << m_nevts_geant4 << " events, but only "
+          << m_nevts << " of them reached the writer ("
+          << ( m_checked_at_quit && !m_registered_at_quit
+               ? "it is not registered with the G4SDManager"
+               : ( m_checked_at_quit && !m_active_at_quit
+                   ? "it is inactive"
+                   : "it was inactive during part of the simulation" ) )
+          << "), so";
+    }
+    msg << " initial_geant4_weights " << ( nevts < 0.0 ? "are" : "is" )
+        << " stored as \"not available\" (using the special value -1).";
+    G4Exception("G4MCPLWriter::~G4MCPLWriter()", "G4MCPLWriter04",
+                JustWarning, msg.str().c_str());
+    sumweights = -1.0;
+  }
+  mcpl_hdr_add_stat_sum( m_f, "geant4_nevts", nevts );
   //MCPL only accepts stat:sum values that are not negative, or -1 for "not
   //available":
-  double sumweights = m_sumweights;
-  if ( !std::isfinite( sumweights ) || sumweights < 0.0 ) {
+  if ( sumweights != -1.0 && ( !std::isfinite( sumweights ) || sumweights < 0.0 ) ) {
     std::ostringstream msg;
     msg << "The sum of the primary weights is "
         << ( std::isfinite( sumweights ) ? "negative" : "not a finite number" )
@@ -160,22 +238,23 @@ void G4MCPLWriter::EnableUniversalWeight(G4double w)
   mcpl_enable_universal_weight(m_f,w);
 }
 
-void G4MCPLWriter::Initialize( G4HCofThisEvent* )
+void G4MCPLWriter::Initialize( G4HCofThisEvent* hce )
 {
   //Called at the start of each event, after its primary particles are
   //generated:
   const G4Event * evt = G4EventManager::GetEventManager()->GetConstCurrentEvent();
-  if ( !evt )
-    return;
-  ++m_nevts;
-  //The weight of a primary particle is the product of the weights of its
-  //vertex and of the particle itself. Only the primary particles of the vertices
-  //are counted, not their pre-assigned daughters:
-  for ( G4int i = 0; i < evt->GetNumberOfPrimaryVertex(); ++i ) {
-    const G4PrimaryVertex * vtx = evt->GetPrimaryVertex(i);
-    for ( const G4PrimaryParticle* pp = vtx->GetPrimary(); pp; pp = pp->GetNext() )
-      m_sumweights += vtx->GetWeight() * pp->GetWeight();
+  if ( evt ) {
+    ++m_nevts;
+    //The weight of a primary particle is the product of the weights of its
+    //vertex and of the particle itself. Only the primary particles of the
+    //vertices are counted, not their pre-assigned daughters:
+    for ( G4int i = 0; i < evt->GetNumberOfPrimaryVertex(); ++i ) {
+      const G4PrimaryVertex * vtx = evt->GetPrimaryVertex(i);
+      for ( const G4PrimaryParticle* pp = vtx->GetPrimary(); pp; pp = pp->GetNext() )
+        m_sumweights += vtx->GetWeight() * pp->GetWeight();
+    }
   }
+  InitializeEvent( hce );
 }
 
 void G4MCPLWriter::Store( const G4Step * step, const G4StepPoint* pt )

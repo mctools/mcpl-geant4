@@ -49,12 +49,17 @@
 #include <iomanip>
 #include <limits>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace {
+
+  //A writer which is not registered with the G4SDManager must be deleted by
+  //the application, after the run manager:
+  G4MCPLWriter * g_unregistered_writer = nullptr;
 
   struct Settings {
     std::map<std::string,std::string> values = {
@@ -65,8 +70,9 @@ namespace {
       //For mode=write (gun at z=-10cm, detector at z=30..50cm):
       { "out", "out" },             //name of the output file
       { "writer", "default" },      //default, userflags (stores the track ID),
-                                    //or poststep (stores the post-step points
-                                    //and does not kill the particles)
+                                    //poststep (stores the post-step points
+                                    //and does not kill the particles), or hook
+                                    //(prints a line in InitializeEvent)
       { "sdname", "" },             //name of the sensitive detector
       { "particles", "neutron" },   //comma-separated, used in turn per event
                                     //(ions as ion_Z_A)
@@ -78,6 +84,11 @@ namespace {
       { "daughters", "0" },         //1: give each primary particle a
                                     //pre-assigned daughter (a gamma)
       { "nevts", "10" },
+      { "nruns", "1" },             //number of runs (of nevts events each)
+      { "register", "1" },          //0: not registered with the G4SDManager
+      { "inactive", "0" },          //1: deactivated before the first run
+      { "inactivate_after", "0" },  //non-zero: deactivated after that many
+                                    //events
       { "doubleprec", "0" },        //1: EnableDoublePrecision
       { "storepol", "0" },          //1: EnablePolarisation
       { "uniweight", "0" },         //non-zero: EnableUniversalWeight
@@ -147,6 +158,12 @@ namespace {
     }
   };
 
+  class HookWriter : public G4MCPLWriter {
+  public:
+    using G4MCPLWriter::G4MCPLWriter;
+    void InitializeEvent( G4HCofThisEvent* ) override { G4cout << "HOOK CALLED" << G4endl; }
+  };
+
   class PostStepWriter : public G4MCPLWriter {
   public:
     using G4MCPLWriter::G4MCPLWriter;
@@ -191,6 +208,8 @@ namespace {
         w = new UserFlagsWriter( out, sdname );
       else if ( wr == "poststep" )
         w = new PostStepWriter( out, sdname );
+      else if ( wr == "hook" )
+        w = new HookWriter( out, sdname );
       else
         throw std::runtime_error( "invalid writer: " + wr );
       if ( m_s.flag("doubleprec") )
@@ -207,8 +226,13 @@ namespace {
         const std::string data = b.substr( colon + 1 );
         w->AddData( b.substr( 0, colon ), data.size(), data.c_str() );
       }
-      G4SDManager::GetSDMpointer()->AddNewDetector( w );
+      if ( m_s.flag("register") )
+        G4SDManager::GetSDMpointer()->AddNewDetector( w );
+      else
+        g_unregistered_writer = w;
       m_detector->SetSensitiveDetector( w );
+      if ( m_s.flag("inactive") )
+        w->Activate( false );
     }
   private:
     const Settings& m_s;
@@ -283,6 +307,20 @@ namespace {
     }
   };
 
+  //Deactivates all sensitive detectors after the given number of events:
+  class Deactivate : public G4UserEventAction {
+  public:
+    Deactivate( int n ) : m_n(n) {}
+    void EndOfEventAction( const G4Event* ) override
+    {
+      if ( ++m_nevts == m_n )
+        G4SDManager::GetSDMpointer()->Activate( "/", false );
+    }
+  private:
+    int m_n;
+    int m_nevts = 0;
+  };
+
   //Prints the primary particles of each event, for checks of G4MCPLGenerator
   //(in the units of MCPL files):
   class PrintPrimaries : public G4UserEventAction {
@@ -316,7 +354,8 @@ int main( int argc, char** argv )
 {
   const Settings s( argc, argv );
   CLHEP::HepRandom::setTheSeed( 123456 );
-  G4RunManager rm;
+  auto rmptr = std::make_unique<G4RunManager>();
+  G4RunManager& rm = *rmptr;
   rm.SetUserInitialization( new Geometry( s ) );
   if ( s.str("physics") == "transport" )
     rm.SetUserInitialization( new TransportOnlyPhysics );
@@ -326,7 +365,12 @@ int main( int argc, char** argv )
   if ( s.str("mode") == "write" ) {
     rm.Initialize();
     rm.SetUserAction( new Gun( s ) );
-    rm.BeamOn( (G4int)s.dbl("nevts") );
+    if ( s.dbl("inactivate_after") != 0.0 )
+      rm.SetUserAction( new Deactivate( (int)s.dbl("inactivate_after") ) );
+    for ( int i = 0; i < (int)s.dbl("nruns"); ++i )
+      rm.BeamOn( (G4int)s.dbl("nevts") );
+    rmptr.reset();
+    delete g_unregistered_writer;
     return 0;
   }
   if ( s.str("mode") != "read" )

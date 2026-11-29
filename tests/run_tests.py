@@ -172,6 +172,32 @@ CASES = [
       'args': { 'direction': '0,0,-1', 'nevts': '5' },
       'files': { 'out.mcpl': { 'nparticles': 0, 'statsum': statsum( 5, 5 ),
                                'comments': [ STATSUM_COMMENT ] } } },
+    { 'name': 'write_several_runs',
+      'args': { 'nruns': '3', 'nevts': '4' },
+      'files': { 'out.mcpl': { 'nparticles': 12, 'statsum': statsum( 12, 12 ) } } },
+    { 'name': 'write_hook',
+      'args': { 'writer': 'hook', 'nevts': '5' },
+      'output_count': { 'HOOK CALLED': 5 },
+      'files': { 'out.mcpl': { 'nparticles': 5, 'statsum': statsum( 5, 5 ) } } },
+    { 'name': 'write_not_registered',
+      'args': { 'register': '0', 'nevts': '6' },
+      'output': [ ('Geant4 simulated 6 events, but only 0 of them reached the'
+                   ' writer (it is not registered with the G4SDManager), so'
+                   ' initial_geant4_weights is stored as "not available" (using'
+                   ' the special value -1).') ],
+      'files': { 'out.mcpl': { 'nparticles': 6, 'statsum': statsum( 6, -1 ) } } },
+    { 'name': 'write_inactive',
+      'args': { 'inactive': '1', 'nevts': '4' },
+      'output': [ ('Geant4 simulated 4 events, but only 0 of them reached the'
+                   ' writer (it is inactive), so initial_geant4_weights is stored'
+                   ' as "not available" (using the special value -1).') ],
+      'files': { 'out.mcpl': { 'nparticles': 0, 'statsum': statsum( 4, -1 ) } } },
+    { 'name': 'write_inactivated_during_run',
+      'args': { 'inactivate_after': '3', 'nevts': '8' },
+      'output': [ ('Geant4 simulated 8 events, but only 3 of them reached the'
+                   ' writer (it is inactive), so initial_geant4_weights is stored'
+                   ' as "not available" (using the special value -1).') ],
+      'files': { 'out.mcpl': { 'nparticles': 3, 'statsum': statsum( 8, -1 ) } } },
     { 'name': 'merge_with_mcpltool',
       'cmd': [ 'mcpltool', '--merge', 'out.mcpl', '{write_neutrons}', '{write_vertex_weight}' ],
       'files': { 'out.mcpl': { 'nparticles': 14, 'statsum': statsum( 14, 20 ) } } },
