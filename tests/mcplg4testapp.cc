@@ -75,6 +75,8 @@ namespace {
       { "direction", "0,0,1" },
       { "polarisation", "0,0,0" },
       { "weight", "1" },            //weight of the primary vertex
+      { "daughters", "0" },         //1: give each primary particle a
+                                    //pre-assigned daughter (a gamma)
       { "nevts", "10" },
       { "doubleprec", "0" },        //1: EnableDoublePrecision
       { "storepol", "0" },          //1: EnablePolarisation
@@ -232,7 +234,7 @@ namespace {
   public:
     Gun( const Settings& s )
       : m_gun( (G4int)s.dbl("nprimaries") ), m_names( s.list("particles") ),
-        m_weight( s.dbl("weight") )
+        m_weight( s.dbl("weight") ), m_daughters( s.flag("daughters") )
     {
       m_gun.SetParticleEnergy( s.dbl("energy") * MeV );
       m_gun.SetParticlePosition( G4ThreeVector( 0, 0, -10*cm ) );
@@ -246,11 +248,17 @@ namespace {
       m_gun.GeneratePrimaryVertex( evt );
       if ( m_weight != 1.0 )
         evt->GetPrimaryVertex(0)->SetWeight( m_weight );
+      if ( m_daughters ) {
+        auto gamma = findParticle( "gamma" );
+        for ( auto pp = evt->GetPrimaryVertex(0)->GetPrimary(); pp; pp = pp->GetNext() )
+          pp->SetDaughter( new G4PrimaryParticle( gamma, 0.0, 0.0, 1.0*keV ) );
+      }
     }
   private:
     G4ParticleGun m_gun;
     std::vector<std::string> m_names;
     double m_weight;
+    bool m_daughters;
     G4ThreeVector m_pol;
     std::size_t m_ievt = 0;
   };

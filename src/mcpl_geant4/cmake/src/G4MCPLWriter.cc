@@ -146,18 +146,6 @@ void G4MCPLWriter::EnableUniversalWeight(G4double w)
   mcpl_enable_universal_weight(m_f,w);
 }
 
-namespace {
-  //The weight of the track of a primary particle is the product of the weights
-  //of the vertex and the particle (also for pre-assigned daughters):
-  double G4MCPLWriter_sumweights( const G4PrimaryParticle* pp, double vtxweight )
-  {
-    double w = vtxweight * pp->GetWeight();
-    for ( const G4PrimaryParticle* d = pp->GetDaughter(); d; d = d->GetNext() )
-      w += G4MCPLWriter_sumweights( d, vtxweight );
-    return w;
-  }
-}
-
 void G4MCPLWriter::Initialize( G4HCofThisEvent* )
 {
   //Called at the start of each event, after its primary particles are
@@ -166,10 +154,13 @@ void G4MCPLWriter::Initialize( G4HCofThisEvent* )
   if ( !evt )
     return;
   ++m_nevts;
+  //The weight of a primary particle is the product of the weights of its
+  //vertex and of the particle itself. Only the primary particles of the vertices
+  //are counted, not their pre-assigned daughters:
   for ( G4int i = 0; i < evt->GetNumberOfPrimaryVertex(); ++i ) {
     const G4PrimaryVertex * vtx = evt->GetPrimaryVertex(i);
     for ( const G4PrimaryParticle* pp = vtx->GetPrimary(); pp; pp = pp->GetNext() )
-      m_sumweights += G4MCPLWriter_sumweights( pp, vtx->GetWeight() );
+      m_sumweights += vtx->GetWeight() * pp->GetWeight();
   }
 }
 
