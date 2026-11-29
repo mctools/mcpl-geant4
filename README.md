@@ -17,6 +17,9 @@ Refer to https://mctools.github.io/mcpl/hooks_geant4/ and section 3.1 of the
 MCPL paper (https://doi.org/10.1016/j.cpc.2017.04.012) for how to use these two
 classes in a Geant4 simulation.
 
+`G4MCPLWriter` and `G4MCPLGenerator` do not support multi-threaded run managers
+yet; create the run manager with `G4RunManagerType::SerialOnly`.
+
 Usage Examples
 --------------
 
