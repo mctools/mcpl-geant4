@@ -24,6 +24,7 @@
 #include "G4Event.hh"
 #include "G4EventManager.hh"
 #include "G4PrimaryVertex.hh"
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <sstream>
@@ -95,7 +96,20 @@ G4MCPLWriter::G4MCPLWriter( const G4String& outputFile,
 G4MCPLWriter::~G4MCPLWriter()
 {
   mcpl_hdr_add_stat_sum( m_f, "geant4_nevts", (double)m_nevts );
-  mcpl_hdr_add_stat_sum( m_f, "initial_geant4_weights", m_sumweights );
+  //MCPL only accepts stat:sum values that are not negative, or -1 for "not
+  //available":
+  double sumweights = m_sumweights;
+  if ( !std::isfinite( sumweights ) || sumweights < 0.0 ) {
+    std::ostringstream msg;
+    msg << "The sum of the primary weights is "
+        << ( std::isfinite( sumweights ) ? "negative" : "not a finite number" )
+        << " (" << sumweights << "), so initial_geant4_weights is stored as"
+        << " \"not available\" (using the special value -1).";
+    G4Exception("G4MCPLWriter::~G4MCPLWriter()", "G4MCPLWriter03",
+                JustWarning, msg.str().c_str());
+    sumweights = -1.0;
+  }
+  mcpl_hdr_add_stat_sum( m_f, "initial_geant4_weights", sumweights );
   if ( m_gzip )
     mcpl_closeandgzip_outfile(m_f);
   else

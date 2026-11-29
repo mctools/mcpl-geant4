@@ -154,6 +154,20 @@ CASES = [
     { 'name': 'write_zero_weight',
       'args': { 'weight': '0', 'nevts': '3' },
       'files': { 'out.mcpl': { 'weights': { 0.0: 3 }, 'statsum': statsum( 3, 0 ) } } },
+    { 'name': 'write_negative_weights',
+      'args': { 'weight': '-1', 'nevts': '3' },
+      'output': [ ('The sum of the primary weights is negative (-3), so'
+                   ' initial_geant4_weights is stored as "not available" (using'
+                   ' the special value -1).') ],
+      'files': { 'out.mcpl': { 'weights': { -1.0: 3 }, 'statsum': statsum( 3, -1 ) } } },
+    { 'name': 'write_nan_weights',
+      #(particles pointing away from the detector, since MCPL 3 refuses to
+      #store particles with NaN weights):
+      'args': { 'weight': 'nan', 'direction': '0,0,-1', 'nevts': '2' },
+      'output': [ ('The sum of the primary weights is not a finite number (nan),'
+                   ' so initial_geant4_weights is stored as "not available" (using'
+                   ' the special value -1).') ],
+      'files': { 'out.mcpl': { 'nparticles': 0, 'statsum': statsum( 2, -1 ) } } },
     { 'name': 'write_no_particles',
       'args': { 'direction': '0,0,-1', 'nevts': '5' },
       'files': { 'out.mcpl': { 'nparticles': 0, 'statsum': statsum( 5, 5 ),
@@ -296,7 +310,10 @@ def file_contents( path ):
                  'pdgcodes': dict(pdg),
                  'weights': dict(weights),
                  'userflags': dict(uf) if f.opt_userflags else None,
-                 'statsum': { k: float(v) for k, v in f.stat_sum.items() },
+                 #(the mcpl module gives None for values that are not
+                 #available, which are -1 in the file):
+                 'statsum': { k: ( -1.0 if v is None else float(v) )
+                              for k, v in f.stat_sum.items() },
                  'comments': list(f.comments),
                  'blobs': dict(f.blobs),
                  'header': { k: getattr( f, k ) for k in DEFAULT_HEADER },
