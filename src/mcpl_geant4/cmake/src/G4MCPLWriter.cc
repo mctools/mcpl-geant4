@@ -120,6 +120,8 @@ G4MCPLWriter::G4MCPLWriter( const G4String& outputFile,
   if ( !problem.str().empty() )
     G4Exception("G4MCPLWriter::G4MCPLWriter()", "G4MCPLWriter02",
                 FatalException, problem.str().c_str());
+  m_basename = bn;
+  m_basename_gz = bngz;
   m_f = mcpl_create_outfile( fn.c_str() );
   m_p = mcpl_get_empty_particle( m_f );
 
@@ -188,10 +190,15 @@ G4MCPLWriter::~G4MCPLWriter()
     sumweights = -1.0;
   }
   mcpl_hdr_add_stat_sum( m_f, "initial_geant4_weights", sumweights );
-  if ( m_gzip )
-    mcpl_closeandgzip_outfile(m_f);
-  else
+  if ( !m_gzip ) {
     mcpl_close_outfile(m_f);
+  } else if ( !mcpl_closeandgzip_outfile(m_f) ) {
+    std::ostringstream msg;
+    msg << "The output file \"" << m_basename_gz << "\" could not be compressed,"
+        << " so it is left uncompressed as \"" << m_basename << "\".";
+    G4Exception("G4MCPLWriter::~G4MCPLWriter()", "G4MCPLWriter05",
+                JustWarning, msg.str().c_str());
+  }
 }
 
 G4bool G4MCPLWriter::ProcessHits(G4Step * step,G4TouchableHistory*)

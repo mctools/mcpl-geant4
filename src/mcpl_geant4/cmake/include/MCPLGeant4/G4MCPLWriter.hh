@@ -51,6 +51,7 @@
 #include "G4Track.hh"
 #include "mcpl.h"
 #include <cstdint>
+#include <string>
 
 class G4MCPLWriter : public G4VSensitiveDetector
 {
@@ -118,6 +119,8 @@ class G4MCPLWriter : public G4VSensitiveDetector
     bool m_store_polarisation;
     bool m_store_userflags;
     bool m_gzip;
+    std::string m_basename;//file names without directories, for messages
+    std::string m_basename_gz;
     bool m_userflags_decided = false;
     std::uint64_t m_nevts = 0;//events seen by Initialize
     std::uint64_t m_nevts_geant4 = 0;//events of the ended runs, from Geant4
