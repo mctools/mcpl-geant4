@@ -21,62 +21,81 @@
 
 ////////////////////////////////////////////////////////////////////////////////
 //                                                                            //
-// Simple example which uses the G4MCPLGenerator to shoot particles from an   //
+// Simple example which uses an MCPLG4InputMgr to shoot particles from an     //
 // MCPL file into a large empty box, and enabling verbose tracking output to  //
 // get resulting particles printed.                                           //
+//                                                                            //
+// The run manager is multi-threaded by default (the number of threads can be //
+// set with the environment variable G4FORCENUMBEROFTHREADS). The generators  //
+// of all threads share the reading of the file, and event number k uses the  //
+// k-th particle of the file, so each particle is used exactly once.          //
 //                                                                            //
 // Written by Thomas Kittelmann, 2016.                                        //
 //                                                                            //
 ////////////////////////////////////////////////////////////////////////////////
 
-#include "MCPLGeant4/G4MCPLGenerator.hh"
-
-#include "G4RunManager.hh"
-#include "G4VUserDetectorConstruction.hh"
-#include "G4PhysListFactory.hh"
-#include "G4NistManager.hh"
+#include "MCPLGeant4/MCPLG4InputMgr.hh"
 #include "G4Box.hh"
+#include "G4NistManager.hh"
 #include "G4PVPlacement.hh"
+#include "G4PhysListFactory.hh"
+#include "G4RunManagerFactory.hh"
 #include "G4SystemOfUnits.hh"
 #include "G4UImanager.hh"
-#include <limits>
+#include "G4VUserActionInitialization.hh"
+#include "G4VUserDetectorConstruction.hh"
+#include "Randomize.hh"
+#include <memory>
 
 class MyGeo : public G4VUserDetectorConstruction {
 public:
-  MyGeo(){}
-  virtual ~MyGeo(){}
-  virtual G4VPhysicalVolume* Construct()
+  G4VPhysicalVolume* Construct() override
   {
-    G4Material * mat_vacuum = G4NistManager::Instance()->FindOrBuildMaterial("G4_Galactic",true);
-    G4VSolid * world_shape = new G4Box("World",1*CLHEP::km,1*CLHEP::km,1*CLHEP::km);
-    G4LogicalVolume * world_log = new G4LogicalVolume(world_shape,mat_vacuum,"World");
-    G4PVPlacement * world_phys = new G4PVPlacement(0,G4ThreeVector(),world_log,"World",0,false,0);
-    return world_phys;
+    auto mat_vacuum = G4NistManager::Instance()->FindOrBuildMaterial("G4_Galactic");
+    auto world_log = new G4LogicalVolume( new G4Box("World",1*km,1*km,1*km),
+                                          mat_vacuum, "World" );
+    return new G4PVPlacement( nullptr, G4ThreeVector(), world_log, "World",
+                              nullptr, false, 0 );
   }
 };
 
-int main( int argc, char** argv ) {
+//The user actions, created for each thread in multi-threaded runs:
+class MyActions : public G4VUserActionInitialization {
+public:
+  MyActions( const MCPLG4InputMgr& inputMgr ) : m_inputMgr(inputMgr) {}
+  void Build() const override
+  {
+    SetUserAction( m_inputMgr.CreateGenerator() );
+  }
+private:
+  const MCPLG4InputMgr& m_inputMgr;
+};
 
+int main( int argc, char** argv ) {
   if (argc!=2) {
     G4cout << "Please specify exactly one MCPL file to use for event generation." << G4endl;
     return 1;
   }
+  G4Random::setTheSeed(123456);//set seed for better reproducibility (in
+                               //case of unstable particles in the input).
 
-  CLHEP::HepRandom::setTheSeed(123456);//set seed for better reproducibility (in
-                                       //case of unstable particles in the
-                                       //input).
-  G4RunManager runManager;
-  runManager.SetUserInitialization(new MyGeo);
-  runManager.SetUserInitialization(G4PhysListFactory().GetReferencePhysList("QGSP_BERT"));
-  runManager.SetUserAction(new G4MCPLGenerator(argv[1]));
-  runManager.Initialize();
+  //The input file, and how its particles are used (here with all settings
+  //at their defaults):
+  MCPLG4InputMgr inputMgr( argv[1] );
+  // inputMgr.SetParticleRange( ... ); //optionally use only a range of the file
+  // inputMgr.SetFilter( ... );        //optionally ignore some particles
+  // inputMgr.SetModifier( ... );      //optionally change the particles
 
+  std::unique_ptr<G4RunManager> rm( G4RunManagerFactory::CreateRunManager() );
+  rm->SetUserInitialization(new MyGeo);
+  rm->SetUserInitialization(G4PhysListFactory().GetReferencePhysList("QGSP_BERT"));
+  rm->SetUserInitialization(new MyActions(inputMgr));
+  rm->Initialize();
   if ( G4UImanager::GetUIpointer()->ApplyCommand("/tracking/verbose 1") != fCommandSucceeded ) {
     G4cout << "Problems executing \"/tracking/verbose 1\". Aborting."<<G4endl;
     return 1;
   }
-
-  runManager.BeamOn(std::numeric_limits<G4int>::max());
-
+  //One event for each particle of the file which is used:
+  rm->BeamOn( inputMgr.NumberOfEvents() );
   return 0;
 }

@@ -18,11 +18,11 @@
 //  limitations under the License.                                            //
 //                                                                            //
 
-//Test application for the G4MCPLWriter and G4MCPLGenerator classes, used by
+//Test application for the G4MCPLWriter and MCPLG4InputMgr classes, used by
 //run_tests.py. All settings are given as key=value arguments, see the Settings
 //class below.
 
-#include "MCPLGeant4/G4MCPLGenerator.hh"
+#include "MCPLGeant4/MCPLG4InputMgr.hh"
 #include "MCPLGeant4/G4MCPLWriter.hh"
 #include "G4BaryonConstructor.hh"
 #include "G4BosonConstructor.hh"
@@ -38,14 +38,18 @@
 #include "G4ParticleTable.hh"
 #include "G4PhysListFactory.hh"
 #include "G4PrimaryVertex.hh"
+#include "G4Run.hh"
 #include "G4RunManager.hh"
+#include "G4RunManagerFactory.hh"
 #include "G4SDManager.hh"
 #include "G4ShortLivedConstructor.hh"
 #include "G4SystemOfUnits.hh"
 #include "G4UserEventAction.hh"
+#include "G4VUserActionInitialization.hh"
 #include "G4VUserDetectorConstruction.hh"
 #include "G4VUserPhysicsList.hh"
 #include "G4VUserPrimaryGeneratorAction.hh"
+#include <cstdint>
 #include <iomanip>
 #include <limits>
 #include <map>
@@ -64,6 +68,8 @@ namespace {
   struct Settings {
     std::map<std::string,std::string> values = {
       { "mode", "write" },          //write or read
+      { "rm", "serial" },           //run manager: serial, mt, or tasking
+      { "threads", "2" },           //number of threads (for mt and tasking)
       { "physics", "transport" },   //transport (no interactions) or a
                                     //reference physics list like QGSP_BERT
       { "target", "0" },            //1: 20cm of lead before the detector
@@ -96,13 +102,21 @@ namespace {
       { "blob", "" },               //AddData, as key:value
       //For mode=read:
       { "in", "" },                 //name of the input file
-      { "generator", "default" },   //default, noneutrons (UseParticle skips
-                                    //neutrons), or modify (ModifyParticle
-                                    //shifts z by 1cm and time by 1ms, and
-                                    //doubles the weights)
-      { "pdgzero", "default" },     //default, geantino, chargedgeantino, or
-                                    //ignored (after chargedgeantino)
-      { "late", "0" },              //1: call SetPDGCodeZeroAsGeantino after the run
+      { "generator", "default" },   //default, noneutrons (a filter ignoring
+                                    //neutrons), modify (a modifier shifting z
+                                    //by 1cm and time by 1ms, and doubling the
+                                    //weights), udfilter (a filter using only
+                                    //particles with userdata field
+                                    //temperature>300), or udmodify (a modifier
+                                    //setting the weights to the userdata field
+                                    //origin, and adding 1 if userflags is 1)
+      { "pdgzero", "default" },     //default, ignore, geantino, or
+                                    //chargedgeantino
+      { "late", "0" },              //1: call SetPDGCodeZero after the run
+      { "readevts", "max" },        //events per run (max: the largest possible,
+                                    //count: NumberOfEvents)
+      { "skip", "" },               //SetParticleRange (if skip or limit is set)
+      { "limit", "" },
     };
     Settings( int argc, char** argv )
     {
@@ -287,26 +301,6 @@ namespace {
     std::size_t m_ievt = 0;
   };
 
-  class NoNeutronsGenerator : public G4MCPLGenerator {
-  public:
-    using G4MCPLGenerator::G4MCPLGenerator;
-  protected:
-    bool UseParticle( const mcpl_particle_t* p ) const override { return p->pdgcode != 2112; }
-  };
-
-  class ModifyingGenerator : public G4MCPLGenerator {
-  public:
-    using G4MCPLGenerator::G4MCPLGenerator;
-  protected:
-    void ModifyParticle( G4ThreeVector& pos, G4ThreeVector&, G4ThreeVector&,
-                         G4double& time, G4double& weight ) const override
-    {
-      pos += G4ThreeVector( 0, 0, 1*cm );
-      time += 1*ms;
-      weight *= 2.0;
-    }
-  };
-
   //Deactivates all sensitive detectors after the given number of events:
   class Deactivate : public G4UserEventAction {
   public:
@@ -321,7 +315,7 @@ namespace {
     int m_nevts = 0;
   };
 
-  //Prints the primary particles of each event, for checks of G4MCPLGenerator
+  //Prints the primary particles of each event, for checks of MCPLG4InputMgr
   //(in the units of MCPL files):
   class PrintPrimaries : public G4UserEventAction {
   public:
@@ -342,10 +336,85 @@ namespace {
                  << " time=" << vtx->GetT0()/ms
                  << " weight=" << vtx->GetWeight() * pp->GetWeight()
                  << " polx=" << pol.x() << " poly=" << pol.y() << " polz=" << pol.z()
+                 << " run=" << G4RunManager::GetRunManager()->GetCurrentRun()->GetRunID()
+                 << " event=" << evt->GetEventID()
                  << G4endl;
         }
       }
     }
+  };
+
+  std::uint64_t RangeSkip( const Settings& s )
+  {
+    return s.str("skip").empty() ? 0 : std::stoull( s.str("skip") );
+  }
+
+  std::uint64_t RangeLimit( const Settings& s )
+  {
+    return s.str("limit").empty() ? UINT64_MAX : std::stoull( s.str("limit") );
+  }
+
+  //The MCPLG4InputMgr of mode=read, set up from the settings:
+  std::unique_ptr<MCPLG4InputMgr> g_inputmgr;
+  void SetupInputMgr( const Settings& s )
+  {
+    g_inputmgr = std::make_unique<MCPLG4InputMgr>( s.str("in") );
+    MCPLG4InputMgr& mgr = *g_inputmgr;
+    const std::string& gen = s.str("generator");
+    if ( gen == "noneutrons" ) {
+      mgr.SetFilter( []( const MCPLG4InputMgr::Particle& p )
+                     { return p.definition->GetPDGEncoding() != 2112; } );
+    } else if ( gen == "modify" ) {
+      mgr.SetModifier( []( MCPLG4InputMgr::Particle& p )
+                       {
+                         p.position += G4ThreeVector( 0, 0, 1*cm );
+                         p.time += 1*ms;
+                         p.weight *= 2.0;
+                       } );
+    } else if ( gen == "udfilter" ) {
+      auto temperature = mgr.UserdataField<float>( "temperature" );
+      mgr.SetFilter( [temperature]( const MCPLG4InputMgr::Particle& p )
+                     { return p.Userdata( temperature ) > 300.0f; } );
+    } else if ( gen == "udmodify" ) {
+      auto origin = mgr.UserdataField<std::uint32_t>( "origin" );
+      mgr.SetModifier( [origin]( MCPLG4InputMgr::Particle& p )
+                       {
+                         p.weight = p.Userdata( origin ) + ( p.userflags == 1 ? 1.0 : 0.0 );
+                       } );
+    } else if ( gen != "default" ) {
+      throw std::runtime_error( "invalid generator: " + gen );
+    }
+    const std::string& pdgzero = s.str("pdgzero");
+    if ( pdgzero == "ignore" )
+      mgr.SetPDGCodeZero( MCPLG4InputMgr::PDGCodeZero::Ignore );
+    else if ( pdgzero == "geantino" )
+      mgr.SetPDGCodeZero( MCPLG4InputMgr::PDGCodeZero::Geantino );
+    else if ( pdgzero == "chargedgeantino" )
+      mgr.SetPDGCodeZero( MCPLG4InputMgr::PDGCodeZero::ChargedGeantino );
+    else if ( pdgzero != "default" )
+      throw std::runtime_error( "invalid pdgzero: " + pdgzero );
+    if ( !s.str("skip").empty() || !s.str("limit").empty() )
+      mgr.SetParticleRange( RangeSkip( s ), RangeLimit( s ) );
+  }
+
+  //The user actions, created in each worker thread in multi-threaded runs (and
+  //once in single-threaded runs):
+  class Actions : public G4VUserActionInitialization {
+  public:
+    Actions( const Settings& s ) : m_s(s) {}
+    void Build() const override
+    {
+      if ( m_s.str("mode") == "write" ) {
+        SetUserAction( new Gun( m_s ) );
+        if ( m_s.dbl("inactivate_after") != 0.0 )
+          SetUserAction( new Deactivate( (int)m_s.dbl("inactivate_after") ) );
+        return;
+      }
+      SetUserAction( g_inputmgr->CreateGenerator() );
+      SetUserAction( new PrintPrimaries );
+    }
+  private:
+    const Settings& m_s;
   };
 
 }
@@ -353,53 +422,49 @@ namespace {
 int main( int argc, char** argv )
 {
   const Settings s( argc, argv );
+  if ( s.str("mode") == "read" )
+    SetupInputMgr( s );//(before the action initialization is set)
   CLHEP::HepRandom::setTheSeed( 123456 );
-  auto rmptr = std::make_unique<G4RunManager>();
+  std::unique_ptr<G4RunManager> rmptr;
+  const std::string& rmtype = s.str("rm");
+  if ( rmtype == "serial" )
+    rmptr.reset( G4RunManagerFactory::CreateRunManager( G4RunManagerType::SerialOnly ) );
+  else if ( rmtype == "mt" )
+    rmptr.reset( G4RunManagerFactory::CreateRunManager( G4RunManagerType::MTOnly ) );
+  else if ( rmtype == "tasking" )
+    rmptr.reset( G4RunManagerFactory::CreateRunManager( G4RunManagerType::TaskingOnly ) );
+  else
+    throw std::runtime_error( "invalid rm: " + rmtype );
   G4RunManager& rm = *rmptr;
+  if ( rmtype != "serial" )
+    rm.SetNumberOfThreads( (G4int)s.dbl("threads") );
   rm.SetUserInitialization( new Geometry( s ) );
   if ( s.str("physics") == "transport" )
     rm.SetUserInitialization( new TransportOnlyPhysics );
   else
     rm.SetUserInitialization( G4PhysListFactory().GetReferencePhysList( s.str("physics") ) );
+  if ( s.str("mode") != "write" && s.str("mode") != "read" )
+    throw std::runtime_error( "invalid mode: " + s.str("mode") );
+  rm.SetUserInitialization( new Actions( s ) );
+  rm.Initialize();
 
   if ( s.str("mode") == "write" ) {
-    rm.Initialize();
-    rm.SetUserAction( new Gun( s ) );
-    if ( s.dbl("inactivate_after") != 0.0 )
-      rm.SetUserAction( new Deactivate( (int)s.dbl("inactivate_after") ) );
     for ( int i = 0; i < (int)s.dbl("nruns"); ++i )
       rm.BeamOn( (G4int)s.dbl("nevts") );
-    rmptr.reset();
-    delete g_unregistered_writer;
-    return 0;
+  } else {
+    const std::string& readevts = s.str("readevts");
+    for ( int i = 0; i < (int)s.dbl("nruns"); ++i ) {
+      const G4int nevts = ( readevts == "max" ? std::numeric_limits<G4int>::max()
+                            : readevts == "count" ? g_inputmgr->NumberOfEvents()
+                            : (G4int)s.dbl("readevts") );
+      G4cout << "BEAMON " << nevts << G4endl;
+      rm.BeamOn( nevts );
+    }
+    if ( s.flag("late") )
+      g_inputmgr->SetPDGCodeZero( MCPLG4InputMgr::PDGCodeZero::Geantino );
   }
-  if ( s.str("mode") != "read" )
-    throw std::runtime_error( "invalid mode: " + s.str("mode") );
-
-  G4MCPLGenerator * gen = nullptr;
-  if ( s.str("generator") == "default" )
-    gen = new G4MCPLGenerator( s.str("in") );
-  else if ( s.str("generator") == "noneutrons" )
-    gen = new NoNeutronsGenerator( s.str("in") );
-  else if ( s.str("generator") == "modify" )
-    gen = new ModifyingGenerator( s.str("in") );
-  else
-    throw std::runtime_error( "invalid generator: " + s.str("generator") );
-  const std::string& pdgzero = s.str("pdgzero");
-  if ( pdgzero == "geantino" )
-    gen->SetPDGCodeZeroAsGeantino();
-  else if ( pdgzero == "chargedgeantino" || pdgzero == "ignored" )
-    gen->SetPDGCodeZeroAsChargedGeantino();
-  if ( pdgzero == "ignored" )
-    gen->SetPDGCodeZeroIgnored();
-  G4cout << "SETTING ignored=" << gen->IsPDGCodeZeroIgnored()
-         << " geantino=" << gen->IsPDGCodeZeroAsGeantino()
-         << " chargedgeantino=" << gen->IsPDGCodeZeroAsChargedGeantino() << G4endl;
-  rm.SetUserAction( gen );
-  rm.SetUserAction( new PrintPrimaries );
-  rm.Initialize();
-  rm.BeamOn( std::numeric_limits<G4int>::max() );
-  if ( s.flag("late") )
-    gen->SetPDGCodeZeroAsGeantino();
+  rmptr.reset();
+  g_inputmgr.reset();
+  delete g_unregistered_writer;
   return 0;
 }

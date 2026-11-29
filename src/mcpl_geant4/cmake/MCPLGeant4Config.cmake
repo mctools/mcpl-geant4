@@ -32,7 +32,7 @@ set( MCPLGeant4_INCDIR "${CMAKE_CURRENT_LIST_DIR}/include" )
 set( MCPLGeant4_SRCDIR "${CMAKE_CURRENT_LIST_DIR}/src" )
 set(
   MCPLGeant4_SRCFILES
-  "${MCPLGeant4_SRCDIR}/G4MCPLGenerator.cc"
+  "${MCPLGeant4_SRCDIR}/MCPLG4InputMgr.cc"
   "${MCPLGeant4_SRCDIR}/G4MCPLWriter.cc"
 )
 
