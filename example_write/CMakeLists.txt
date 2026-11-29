@@ -36,7 +36,7 @@ if( NOT DEFINED MCPLGeant4_DIR )
     OUTPUT_STRIP_TRAILING_WHITESPACE
   )
 endif()
-find_package( Geant4 11.1.0 REQUIRED )
+find_package( Geant4 11.3.0 REQUIRED )
 find_package( MCPLGeant4 0.0.1 REQUIRED )
 
 #Now we add our own code, in this case an executable:

@@ -50,13 +50,17 @@
 #include "G4VSensitiveDetector.hh"
 #include "G4Track.hh"
 #include "mcpl.h"
+#include <cstdint>
+#include <string>
 
 class G4MCPLWriter : public G4VSensitiveDetector
 {
   public:
 
     //The constructor needs the name of the output MCPL file, and optionally the
-    //name argument to be passed to the G4VSensitiveDetector constructor:
+    //name argument to be passed to the G4VSensitiveDetector constructor. The
+    //file is a .mcpl file, or a compressed .mcpl.gz file if the name ends in
+    //.mcpl.gz. If the file already exists, the constructor ends with an error:
     G4MCPLWriter( const G4String& outputFile,
                   const G4String& name = "G4MCPLWriter" );
 
@@ -82,6 +86,12 @@ class G4MCPLWriter : public G4VSensitiveDetector
     //describing the new behaviour):
     virtual G4bool ProcessHits(G4Step * step,G4TouchableHistory*);
 
+    //Called by Geant4 at the start of each event. It adds the weights of the
+    //primary particles of the event to stat:sum:initial_geant4_weights, and
+    //then calls InitializeEvent, which derived classes can override instead:
+    void Initialize(G4HCofThisEvent*) final;
+    virtual void InitializeEvent(G4HCofThisEvent*) {}
+
     //If desired, custom flags in the form of a 32bit integer can be stored in
     //the mcpl output along with each particle. To do so, override the next two
     //methods to calculate the custom user flags for each step plus a general
@@ -100,10 +110,24 @@ class G4MCPLWriter : public G4VSensitiveDetector
     G4MCPLWriter& operator=(const G4MCPLWriter&);
     G4MCPLWriter(const G4MCPLWriter&);
     void Store(const G4Step *, const G4StepPoint *);
+    void DecideUserFlags();
+    class StateObserver;
+    friend class StateObserver;
+    StateObserver * m_observer = nullptr;
     mcpl_outfile_t m_f;
-    mcpl_particle_t m_p;
+    mcpl_particle_t * m_p;
     bool m_store_polarisation;
     bool m_store_userflags;
+    bool m_gzip;
+    std::string m_basename;//file names without directories, for messages
+    std::string m_basename_gz;
+    bool m_userflags_decided = false;
+    std::uint64_t m_nevts = 0;//events seen by Initialize
+    std::uint64_t m_nevts_geant4 = 0;//events of the ended runs, from Geant4
+    double m_sumweights = 0.0;
+    bool m_checked_at_quit = false;
+    bool m_registered_at_quit = false;
+    bool m_active_at_quit = false;
 };
 
 #endif
