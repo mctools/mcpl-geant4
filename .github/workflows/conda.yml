@@ -27,12 +27,13 @@ jobs:
           #NB: Due to cache size limitations we should have at most 3 or 4 platforms here!!
           #NB: No Geant4 conda pkgs on windows
           #NB: No linux-aarch64 geant4 pkg: - { os: ubuntu-24.04-arm, g4spec: 'geant4' }
-          - { os: ubuntu-latest, g4spec: 'geant4==11.3.2' }
-          - { os: ubuntu-latest, g4spec: 'geant4' }
-          - { os: macos-latest, g4spec:  'geant4==11.3.2' }
-          - { os: macos-latest, g4spec:  'geant4' }
+          #The oldest supported versions of Geant4 and MCPL, and the latest:
+          - { os: ubuntu-latest, g4spec: 'geant4==11.3.2', mcplspec: 'mcpl==2.2.0' }
+          - { os: ubuntu-latest, g4spec: 'geant4',         mcplspec: 'mcpl' }
+          - { os: macos-latest,  g4spec: 'geant4==11.3.2', mcplspec: 'mcpl==2.2.0' }
+          - { os: macos-latest,  g4spec: 'geant4',         mcplspec: 'mcpl' }
           #Not supported (unclear why it doesn't work though): - { os: macos-13, g4spec:  'geant4' }
-    name: ${{ matrix.os }}-${{ matrix.g4spec }}
+    name: ${{ matrix.os }}-${{ matrix.g4spec }}-${{ matrix.mcplspec }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -72,6 +73,10 @@ jobs:
         run: |
           mamba env update -n anaconda-client-env -f ./src/.github/resources/condamcplg4.yml
           mamba install -n anaconda-client-env "${{ matrix.g4spec }}"
+
+      #MCPL is installed after the cache step, since its packages are small:
+      - name: Install MCPL
+        run: mamba install -n anaconda-client-env "${{ matrix.mcplspec }}"
 
       - name: Inspect environment
         run: |

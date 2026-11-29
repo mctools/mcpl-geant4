@@ -9,4 +9,4 @@ dependencies:
   - make
   #NB: Geant4 is added manually in workflow:  - geant4=11.3.2
   - pip
-  - mcpl
+  #NB: MCPL is added manually in workflow (after the cache step)
