@@ -242,6 +242,7 @@ void G4MCPLWriter::Initialize( G4HCofThisEvent* hce )
 {
   //Called at the start of each event, after its primary particles are
   //generated:
+  DecideUserFlags();
   const G4Event * evt = G4EventManager::GetEventManager()->GetConstCurrentEvent();
   if ( evt ) {
     ++m_nevts;
@@ -257,22 +258,29 @@ void G4MCPLWriter::Initialize( G4HCofThisEvent* hce )
   InitializeEvent( hce );
 }
 
+void G4MCPLWriter::DecideUserFlags()
+{
+  //Decided at the first event or particle rather than in the constructor,
+  //where the virtual UserFlagsDescription of derived classes can not be called
+  //(the header is written with the first particle, so it can still be
+  //changed). Deciding at the first event also gives files without particles
+  //the same header as the others:
+  if ( m_userflags_decided )
+    return;
+  m_userflags_decided = true;
+  G4String ufdescr = UserFlagsDescription();
+  if (!ufdescr.empty()) {
+    std::stringstream tmp;
+    tmp << "UserFlagDescription: "<<ufdescr;
+    mcpl_hdr_add_comment( m_f, tmp.str().c_str() );
+    mcpl_enable_userflags( m_f );
+    m_store_userflags = true;
+  }
+}
+
 void G4MCPLWriter::Store( const G4Step * step, const G4StepPoint* pt )
 {
-  if ( !m_userflags_decided ) {
-    //Decided here rather than in the constructor, where the virtual
-    //UserFlagsDescription of derived classes can not be called (the header is
-    //written with the first particle, so it can still be changed):
-    m_userflags_decided = true;
-    G4String ufdescr = UserFlagsDescription();
-    if (!ufdescr.empty()) {
-      std::stringstream tmp;
-      tmp << "UserFlagDescription: "<<ufdescr;
-      mcpl_hdr_add_comment( m_f, tmp.str().c_str() );
-      mcpl_enable_userflags( m_f );
-      m_store_userflags = true;
-    }
-  }
+  DecideUserFlags();
   G4Track * trk = step->GetTrack();
   const G4DynamicParticle * dynpar = trk->GetDynamicParticle();
   m_p->pdgcode = dynpar->GetPDGcode();

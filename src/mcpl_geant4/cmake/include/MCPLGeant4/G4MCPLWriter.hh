@@ -109,6 +109,7 @@ class G4MCPLWriter : public G4VSensitiveDetector
     G4MCPLWriter& operator=(const G4MCPLWriter&);
     G4MCPLWriter(const G4MCPLWriter&);
     void Store(const G4Step *, const G4StepPoint *);
+    void DecideUserFlags();
     class StateObserver;
     friend class StateObserver;
     StateObserver * m_observer = nullptr;
