@@ -175,19 +175,19 @@ CASES = [
       'args': { 'nevts': '1' },
       'exitcode': 'fail',
       'output': [ 'The output file "out.mcpl" already exists.' ],
-      'files': { 'out.mcpl': 'unchanged' } },
+      'files': { 'out.mcpl': 'unchanged', 'out.mcpl.gz': 'absent' } },
     { 'name': 'write_existing_mcplgz',
       'create': [ 'out.mcpl.gz' ],
       'args': { 'out': 'out.mcpl.gz', 'nevts': '1' },
       'exitcode': 'fail',
       'output': [ 'The output file "out.mcpl.gz" already exists.' ],
-      'files': { 'out.mcpl.gz': 'unchanged' } },
+      'files': { 'out.mcpl.gz': 'unchanged', 'out.mcpl': 'absent' } },
     { 'name': 'write_existing_uncompressed',
       'create': [ 'out.mcpl' ],
       'args': { 'out': 'out.mcpl.gz', 'nevts': '1' },
       'exitcode': 'fail',
       'output': [ EXISTS_INTERMEDIATE ],
-      'files': { 'out.mcpl': 'unchanged' } },
+      'files': { 'out.mcpl': 'unchanged', 'out.mcpl.gz': 'absent' } },
 
     #G4MCPLWriter, with physics:
     { 'name': 'write_shower',
@@ -304,6 +304,10 @@ def close( a, b, tolerance ):
     return abs( a - b ) <= tolerance * ( abs(b) if b else 1.0 )
 
 def check_file( path, expect, problems ):
+    if expect == 'absent':
+        if path.exists():
+            problems.append( f'unexpected output file {path.name}' )
+        return
     if not path.is_file():
         problems.append( f'missing output file {path.name}' )
         return
