@@ -49,9 +49,11 @@
 
 #include "G4VSensitiveDetector.hh"
 #include "G4Track.hh"
-#include "mcpl.h"
+#include "mcplcpp.h"
 #include <cstdint>
+#include <memory>
 #include <string>
+#include <vector>
 
 class G4MCPLWriter : public G4VSensitiveDetector
 {
@@ -60,11 +62,22 @@ class G4MCPLWriter : public G4VSensitiveDetector
     //The constructor needs the name of the output MCPL file, and optionally the
     //name argument to be passed to the G4VSensitiveDetector constructor. The
     //file is a .mcpl file, or a compressed .mcpl.gz file if the name ends in
-    //.mcpl.gz. If the file already exists, the constructor ends with an error:
+    //.mcpl.gz. If either the .mcpl or the .mcpl.gz file of that name already
+    //exists, the constructor ends with an error.
+    //
+    //In multi-threaded runs (with a G4MTRunManager or G4TaskRunManager), the
+    //writer is created in ConstructSDandField as usual. The writer of each
+    //worker thread then writes its own part file (named like the output file,
+    //with ".partN" added before ".mcpl", N being the number of the thread),
+    //and the writer of the master thread merges them into the output file and
+    //deletes them when the run manager is deleted (with the particles of one
+    //thread after the other). The constructor of the master thread's writer
+    //ends with an error if any of the part files already exists:
     G4MCPLWriter( const G4String& outputFile,
                   const G4String& name = "G4MCPLWriter" );
 
-    //Destructor closes the output file:
+    //Destructor closes the output file (the run manager deletes the writer
+    //when it is deleted itself):
     virtual ~G4MCPLWriter();
 
     //One or more calls to the following methods can be used to add comments or
@@ -114,13 +127,14 @@ class G4MCPLWriter : public G4VSensitiveDetector
     class StateObserver;
     friend class StateObserver;
     StateObserver * m_observer = nullptr;
-    mcpl_outfile_t m_f;
-    mcpl_particle_t * m_p;
-    bool m_store_polarisation;
-    bool m_store_userflags;
-    bool m_gzip;
-    std::string m_basename;//file names without directories, for messages
-    std::string m_basename_gz;
+    std::unique_ptr<mcpl::MCPLOutFile> m_out;//(none for the master thread)
+    enum class Mode { Single, Master, Worker };
+    Mode m_mode = Mode::Single;//(master and worker threads in multi-threaded runs)
+    std::string m_filename;//the .mcpl file (compressed afterwards if m_gzip)
+    std::vector<std::string> m_partnames;//part files merged by the master thread
+    bool m_store_polarisation = false;
+    bool m_store_userflags = false;
+    bool m_gzip = false;
     bool m_userflags_decided = false;
     std::uint64_t m_nevts = 0;//events seen by Initialize
     std::uint64_t m_nevts_geant4 = 0;//events of the ended runs, from Geant4

@@ -50,6 +50,7 @@
 #include "G4VUserPhysicsList.hh"
 #include "G4VUserPrimaryGeneratorAction.hh"
 #include <cstdint>
+#include <cstdio>
 #include <iomanip>
 #include <limits>
 #include <map>
@@ -100,6 +101,7 @@ namespace {
       { "uniweight", "0" },         //non-zero: EnableUniversalWeight
       { "comment", "" },            //AddComment
       { "blob", "" },               //AddData, as key:value
+      { "removefile", "" },         //a file to remove after the runs
       //For mode=read:
       { "in", "" },                 //name of the input file
       { "generator", "default" },   //default, noneutrons (a filter ignoring
@@ -451,6 +453,8 @@ int main( int argc, char** argv )
   if ( s.str("mode") == "write" ) {
     for ( int i = 0; i < (int)s.dbl("nruns"); ++i )
       rm.BeamOn( (G4int)s.dbl("nevts") );
+    if ( !s.str("removefile").empty() )
+      std::remove( s.str("removefile").c_str() );
   } else {
     const std::string& readevts = s.str("readevts");
     for ( int i = 0; i < (int)s.dbl("nruns"); ++i ) {

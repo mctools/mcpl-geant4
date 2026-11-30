@@ -59,7 +59,7 @@ STATSUM_COMMENT = ( 'G4MCPLWriter stat:sum values : geant4_nevts is the number'
                     ' of simulated events, initial_geant4_weights is the sum of'
                     ' the weights of their primary particles' )
 EXISTS_INTERMEDIATE = ( 'The output file "out.mcpl.gz" can not be written, since'
-                        ' "out.mcpl" (which it is compressed from) already exists.' )
+                        ' "out.mcpl" already exists.' )
 DEFAULT_HEADER = { 'version': 3, 'opt_singleprec': True, 'opt_polarisation': False,
                    'opt_userflags': False, 'opt_universalweight': 0.0,
                    'sourcename': 'G4MCPLWriter [G4MCPLWriter]' }
@@ -79,6 +79,21 @@ def make_userdata_file( path ):
                        userdata = { 'temperature': [ 100.0, 400.0, 250.0, 500.0, 301.0, 300.0 ],
                                     'origin': [ 1, 2, 3, 4, 5, 6 ] } )
     out.close()
+
+NO_PART_FILES = { f'out.part{i}.mcpl{gz}': 'absent'
+                  for i in range( 4 ) for gz in ( '', '.gz' ) }
+
+def mt_case( rm, nthreads, nevts ):
+    return { 'name': f'write_{rm}_{nthreads}threads',
+             'args': { 'rm': rm, 'threads': str(nthreads), 'nevts': str(nevts) },
+             'files': { 'out.mcpl': { 'nparticles': nevts,
+                                      'pdgcodes': { 2112: nevts },
+                                      'fields': { **AT_DETECTOR, 'ekin': 1,
+                                                  'time': T_N1 },
+                                      'header': DEFAULT_HEADER,
+                                      'statsum': statsum( nevts, nevts ),
+                                      'comments': [ STATSUM_COMMENT ] },
+                        **NO_PART_FILES } }
 
 def read( name, extra = None ):
     #A generator case reading the file out.mcpl of the case name:
@@ -249,6 +264,92 @@ CASES = [
       'exitcode': 'fail',
       'output': [ EXISTS_INTERMEDIATE ],
       'files': { 'out.mcpl': 'unchanged', 'out.mcpl.gz': 'absent' } },
+
+    #G4MCPLWriter, both the .mcpl and the .mcpl.gz file are refused, whichever
+    #was requested:
+    { 'name': 'write_existing_compressed_other',
+      'create': [ 'out.mcpl.gz' ],
+      'args': { 'nevts': '1' },
+      'exitcode': 'fail',
+      'output': [ ( 'The output file "out.mcpl" can not be written, since'
+                    ' "out.mcpl.gz" already exists.' ) ],
+      'files': { 'out.mcpl.gz': 'unchanged', 'out.mcpl': 'absent' } },
+    { 'name': 'write_name_gz_without_mcpl',
+      'args': { 'out': 'out.gz', 'nevts': '1' },
+      'exitcode': 'fail',
+      'output': [ ( 'The name of a compressed output file must end with'
+                    ' ".mcpl.gz": "out.gz".' ) ],
+      'files': { 'out.gz': 'absent', 'out.mcpl': 'absent' } },
+
+    #G4MCPLWriter, multi-threaded runs (each worker thread writes a part file,
+    #which are merged at the end):
+    mt_case( 'mt', 1, 7 ),
+    mt_case( 'mt', 2, 12 ),
+    mt_case( 'mt', 4, 21 ),
+    mt_case( 'tasking', 1, 7 ),
+    mt_case( 'tasking', 2, 12 ),
+    mt_case( 'tasking', 4, 21 ),
+    { 'name': 'write_mt_idle_threads',
+      'args': { 'rm': 'tasking', 'threads': '4', 'nevts': '2' },
+      'files': { 'out.mcpl': { 'nparticles': 2, 'statsum': statsum( 2, 2 ) },
+                 **NO_PART_FILES } },
+    { 'name': 'write_mt_idle_threads_mt',
+      'args': { 'rm': 'mt', 'threads': '4', 'nevts': '1' },
+      'files': { 'out.mcpl': { 'nparticles': 1, 'statsum': statsum( 1, 1 ) },
+                 **NO_PART_FILES } },
+    { 'name': 'write_mt_no_events',
+      'args': { 'rm': 'mt', 'threads': '3', 'nevts': '0' },
+      'files': { 'out.mcpl': { 'nparticles': 0, 'statsum': statsum( 0, 0 ) },
+                 **NO_PART_FILES } },
+    { 'name': 'write_tasking_no_events',
+      'args': { 'rm': 'tasking', 'threads': '3', 'nevts': '0' },
+      'files': { 'out.mcpl': { 'nparticles': 0, 'statsum': statsum( 0, 0 ) },
+                 **NO_PART_FILES } },
+    { 'name': 'write_mt_userflags_no_particles',
+      'args': { 'rm': 'tasking', 'threads': '4', 'writer': 'userflags',
+                'direction': '0,0,-1', 'nevts': '6' },
+      'files': { 'out.mcpl': { 'nparticles': 0,
+                               'header': { 'opt_userflags': True },
+                               'statsum': statsum( 6, 6 ) } } },
+    { 'name': 'write_mt_compressed',
+      'args': { 'rm': 'mt', 'threads': '3', 'out': 'out.mcpl.gz', 'nevts': '9' },
+      'files': { 'out.mcpl.gz': { 'nparticles': 9, 'statsum': statsum( 9, 9 ) },
+                 'out.mcpl': 'absent', **NO_PART_FILES } },
+    { 'name': 'write_mt_existing_part_file',
+      'create': [ 'out.part1.mcpl' ],
+      'args': { 'rm': 'mt', 'threads': '2', 'nevts': '4' },
+      'exitcode': 'fail',
+      'output': [ ( 'The output file "out.mcpl" can not be written, since'
+                    ' "out.part1.mcpl" (a part file of multi-threaded runs)'
+                    ' already exists.' ) ],
+      'files': { 'out.part1.mcpl': 'unchanged', 'out.mcpl': 'absent',
+                 'out.mcpl.gz': 'absent', 'out.part0.mcpl': 'absent' } },
+    { 'name': 'write_mt_missing_part_file',
+      'args': { 'rm': 'tasking', 'threads': '2', 'nevts': '4',
+                'removefile': 'out.part1.mcpl' },
+      'exitcode': 'fail',
+      'output': [ ( 'The output file "out.mcpl" can not be written, since the'
+                    ' part file "out.part1.mcpl" of multi-threaded runs is'
+                    ' missing. As a precaution, the existing part files are'
+                    ' not removed.' ) ],
+      'files': { 'out.part0.mcpl': {}, 'out.part1.mcpl': 'absent',
+                 'out.mcpl': 'absent', 'out.mcpl.gz': 'absent' } },
+    { 'name': 'write_mt_existing_compressed_part_file',
+      'create': [ 'out.part0.mcpl.gz' ],
+      'args': { 'rm': 'tasking', 'threads': '2', 'out': 'out.mcpl.gz', 'nevts': '4' },
+      'exitcode': 'fail',
+      'output': [ ( 'The output file "out.mcpl.gz" can not be written, since'
+                    ' "out.part0.mcpl.gz" (a part file of multi-threaded runs)'
+                    ' already exists.' ) ],
+      'files': { 'out.part0.mcpl.gz': 'unchanged', 'out.mcpl': 'absent',
+                 'out.mcpl.gz': 'absent', 'out.part1.mcpl': 'absent' } },
+    { 'name': 'write_mt_shower',
+      'args': { 'rm': 'tasking', 'threads': '4', 'physics': 'QGSP_BERT', 'target': '1',
+                'particles': 'proton', 'energy': '10000', 'nevts': '4' },
+      'files': { 'out.mcpl': { 'min_nparticles': 10,
+                               'min_npdgcodes': 3,
+                               'fields': { 'z': 30 },
+                               'statsum': statsum( 4, 4 ) } } },
 
     #G4MCPLWriter, with physics:
     { 'name': 'write_shower',
