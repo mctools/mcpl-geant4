@@ -78,6 +78,13 @@ jobs:
       - name: Install MCPL
         run: mamba install -n anaconda-client-env "${{ matrix.mcplspec }}"
 
+      #Lets installed applications find the MCPL library (also when MCPL is
+      #installed with pip, which puts the library inside the Python package):
+      - name: MCPL library path
+        run: |
+          echo "LD_LIBRARY_PATH=$(mcpl-config --show libdir):${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+          echo "DYLD_LIBRARY_PATH=$(mcpl-config --show libdir):${DYLD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+
       - name: Inspect environment
         run: |
           conda info
