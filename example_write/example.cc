@@ -25,45 +25,59 @@
 // and using a detector volume on the backside to capture all particles       //
 // reaching it and store them in an MCPL file.                                //
 //                                                                            //
+// The run manager is multi-threaded by default (the number of threads can be //
+// set with the environment variable G4FORCENUMBEROFTHREADS). Each thread     //
+// then writes its own part of the output, and the parts are merged into the  //
+// output file when the run manager is deleted.                               //
+//                                                                            //
 // Written by Thomas Kittelmann, 2016.                                        //
 //                                                                            //
 ////////////////////////////////////////////////////////////////////////////////
 
 #include "MCPLGeant4/G4MCPLWriter.hh"
-#include "G4RunManager.hh"
+#include "G4Box.hh"
+#include "G4NistManager.hh"
+#include "G4PVPlacement.hh"
+#include "G4ParticleGun.hh"
+#include "G4ParticleTable.hh"
+#include "G4PhysListFactory.hh"
+#include "G4RunManagerFactory.hh"
+#include "G4SDManager.hh"
+#include "G4SystemOfUnits.hh"
+#include "G4VUserActionInitialization.hh"
 #include "G4VUserDetectorConstruction.hh"
 #include "G4VUserPrimaryGeneratorAction.hh"
-#include "G4PhysListFactory.hh"
-#include "G4NistManager.hh"
-#include "G4ParticleGun.hh"
-#include "G4SystemOfUnits.hh"
-#include "G4Box.hh"
-#include "G4PVPlacement.hh"
-#include "G4SDManager.hh"
+#include "Randomize.hh"
+#include <memory>
 
 class MyGeo : public G4VUserDetectorConstruction {
 public:
-  MyGeo(){}
-  virtual ~MyGeo(){}
-  virtual G4VPhysicalVolume* Construct()
+  G4VPhysicalVolume* Construct() override
   {
-    G4Material * mat_vacuum = G4NistManager::Instance()->FindOrBuildMaterial("G4_Galactic",true);
-    G4Material * mat_lead = G4NistManager::Instance()->FindOrBuildMaterial("G4_Pb",true);
-    G4LogicalVolume * world_log = new G4LogicalVolume(new G4Box("World",1*CLHEP::m,1*CLHEP::m,0.4*CLHEP::m),
-                                                      mat_vacuum,"World",0,0,0);
-    G4PVPlacement * world_phys = new G4PVPlacement(0,G4ThreeVector(),world_log,"World",0,false,0);
+    auto nist = G4NistManager::Instance();
+    auto mat_vacuum = nist->FindOrBuildMaterial("G4_Galactic");
+    auto mat_lead = nist->FindOrBuildMaterial("G4_Pb");
+    auto world_log = new G4LogicalVolume( new G4Box("World",1*m,1*m,0.4*m),
+                                          mat_vacuum, "World" );
+    auto world_phys = new G4PVPlacement( nullptr, G4ThreeVector(), world_log,
+                                         "World", nullptr, false, 0 );
+    auto target_log = new G4LogicalVolume( new G4Box("Target",1*m,1*m,0.1*m),
+                                           mat_lead, "Target" );
+    new G4PVPlacement( nullptr, G4ThreeVector(0.0,0.0,0.1*m), target_log,
+                       "Target", world_log, false, 0 );
+    auto detector_log = new G4LogicalVolume( new G4Box("Detector",1*m,1*m,0.1*m),
+                                             mat_lead, "Detector" );
+    new G4PVPlacement( nullptr, G4ThreeVector(0.0,0.0,0.3*m), detector_log,
+                       "Detector", world_log, false, 0 );
+    return world_phys;
+  }
 
-    G4LogicalVolume * target_log = new G4LogicalVolume(new G4Box("Target",1*CLHEP::m, 1*CLHEP::m, 0.1*CLHEP::m),
-                                                       mat_lead,"Target",0,0,0);
-    new G4PVPlacement(0,G4ThreeVector(0.0,0.0,0.1*CLHEP::m),target_log,"Target",world_log,false,0);
-    G4LogicalVolume * detector_log = new G4LogicalVolume(new G4Box("Detector",1*CLHEP::m, 1*CLHEP::m, 0.1*CLHEP::m),
-                                                         mat_lead,"Detector",0,0,0);
-    new G4PVPlacement(0,G4ThreeVector(0.0,0.0,0.3*CLHEP::m),detector_log,"Detector",world_log,false,0);
-
-    //Setup our mcpl writer and register it as a sensitive detector on the desired volume(s):
-
-    G4MCPLWriter * mcplwriter = new G4MCPLWriter("myoutput.mcpl");
-
+  //Sensitive detectors are created here (once for each thread in
+  //multi-threaded runs):
+  void ConstructSDandField() override
+  {
+    //Setup our MCPL writer:
+    auto mcplwriter = new G4MCPLWriter("myoutput.mcpl");
     mcplwriter->AddComment( "Transmission spectrum from 10GeV proton beam on 20cm lead" );
     // mcplwriter->AddComment( ... );          //optionally add comment to header
     // mcplwriter->AddData( ... );             //optionally add binary data blob(s) to header
@@ -71,44 +85,49 @@ public:
     // mcplwriter->EnablePolarisation();       //optionally enable storage of polarisation vectors
     // mcplwriter->EnableUniversalWeight(1.0); //optionally enable universal weight
 
+    //Register it with the G4SDManager (which also deletes it at the end, which
+    //finishes the output file), and attach it to the logical volume named
+    //"Detector":
     G4SDManager::GetSDMpointer()->AddNewDetector( mcplwriter );
-    detector_log->SetSensitiveDetector(mcplwriter);
-
-    return world_phys;
+    SetSensitiveDetector( "Detector", mcplwriter );
   }
 };
 
 class MyGun : public G4VUserPrimaryGeneratorAction {
 public:
-
-  MyGun() : m_gun(new G4ParticleGun(1)) {
-    m_gun->SetParticleDefinition(G4ParticleTable::GetParticleTable()->FindParticle("proton"));
-    m_gun->SetParticleEnergy(10*CLHEP::GeV);
-    m_gun->SetParticlePosition(G4ThreeVector(0.0, 0.0, -1.0*CLHEP::cm));
-    m_gun->SetParticleMomentumDirection(G4ThreeVector(0.0, 0.0, 1.0));
+  MyGun()
+  {
+    m_gun.SetParticleDefinition(G4ParticleTable::GetParticleTable()->FindParticle("proton"));
+    m_gun.SetParticleEnergy(10*GeV);
+    m_gun.SetParticlePosition(G4ThreeVector(0.0, 0.0, -1.0*cm));
+    m_gun.SetParticleMomentumDirection(G4ThreeVector(0.0, 0.0, 1.0));
   }
-
-  virtual ~MyGun() {
-    delete m_gun;
+  void GeneratePrimaries(G4Event* evt) override
+  {
+    m_gun.GeneratePrimaryVertex(evt);
   }
-
-  void GeneratePrimaries(G4Event* evt) {
-    m_gun->GeneratePrimaryVertex(evt);
-  }
-
 private:
-  G4ParticleGun* m_gun;
+  G4ParticleGun m_gun{1};
+};
+
+//The user actions, created for each thread in multi-threaded runs:
+class MyActions : public G4VUserActionInitialization {
+public:
+  void Build() const override
+  {
+    SetUserAction(new MyGun);
+  }
 };
 
 int main( int, char** ) {
-
-  CLHEP::HepRandom::setTheSeed(123456);
-  G4RunManager* rm = new G4RunManager;
+  G4Random::setTheSeed(123456);
+  std::unique_ptr<G4RunManager> rm( G4RunManagerFactory::CreateRunManager() );
   rm->SetUserInitialization(new MyGeo);
   rm->SetUserInitialization(G4PhysListFactory().GetReferencePhysList("QGSP_BERT"));
-  rm->SetUserAction(new MyGun);
+  rm->SetUserInitialization(new MyActions);
   rm->Initialize();
   rm->BeamOn(10);
-  delete rm;
+  //The output file is finished when the run manager is deleted (here by the
+  //unique_ptr).
   return 0;
 }
