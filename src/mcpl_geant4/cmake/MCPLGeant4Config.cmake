@@ -32,21 +32,25 @@ set( MCPLGeant4_INCDIR "${CMAKE_CURRENT_LIST_DIR}/include" )
 set( MCPLGeant4_SRCDIR "${CMAKE_CURRENT_LIST_DIR}/src" )
 set(
   MCPLGeant4_SRCFILES
-  "${MCPLGeant4_SRCDIR}/G4MCPLGenerator.cc"
+  "${MCPLGeant4_SRCDIR}/MCPLG4InputMgr.cc"
   "${MCPLGeant4_SRCDIR}/G4MCPLWriter.cc"
 )
 
 include( CMakeFindDependencyMacro )
 
 if( NOT TARGET MCPL::MCPL )
-  if ( NOT DEFINED MCPL_DIR )
+  #Find MCPL directly if possible (e.g. via CMAKE_PREFIX_PATH or MCPL_DIR), and
+  #only otherwise ask "mcpl-config --show cmakedir" (which is not always
+  #possible, e.g. when cross-compiling):
+  find_package( MCPL 2.2.9 QUIET )
+  if ( NOT MCPL_FOUND )
     execute_process(
       COMMAND "mcpl-config" "--show" "cmakedir"
       OUTPUT_VARIABLE MCPL_DIR
       OUTPUT_STRIP_TRAILING_WHITESPACE
     )
+    find_dependency( MCPL 2.2.9 REQUIRED )
   endif()
-  find_dependency( MCPL 2.2.0 REQUIRED )
 endif()
 
 if ( NOT Geant4_LIBRARIES )

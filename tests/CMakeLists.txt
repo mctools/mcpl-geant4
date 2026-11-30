@@ -25,15 +25,17 @@ cmake_minimum_required(VERSION 3.16...3.31)
 
 project( MCPLGeant4Tests LANGUAGES CXX )
 
-if( NOT DEFINED MCPLGeant4_DIR )
+#(MCPLGeant4 is found as in the examples):
+find_package( Geant4 11.3.0 REQUIRED )
+find_package( MCPLGeant4 0.2.0 QUIET )
+if( NOT MCPLGeant4_FOUND )
   execute_process(
     COMMAND mcpl-geant4 --cmakedir
     OUTPUT_VARIABLE MCPLGeant4_DIR
     OUTPUT_STRIP_TRAILING_WHITESPACE
   )
+  find_package( MCPLGeant4 0.2.0 REQUIRED )
 endif()
-find_package( Geant4 11.3.0 REQUIRED )
-find_package( MCPLGeant4 0.1.0 REQUIRED )
 
 add_executable( mcplg4testapp mcplg4testapp.cc )
 target_link_libraries( mcplg4testapp MCPLGeant4::MCPLGeant4 ${Geant4_LIBRARIES} )

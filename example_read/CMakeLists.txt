@@ -23,21 +23,20 @@ cmake_minimum_required(VERSION 3.16...3.31)
 
 project( MyGeant4Project VERSION 0.0.1 LANGUAGES CXX )
 
-#First we must find both Geant4 and MCPLGeant4. We do so via find_package
-#statements, but in order to support pip installed mcpl-geant4, we ask the
-#mcpl-geant4 command for where to find the MCPLGeant4 configuration files.
-
-if( NOT DEFINED MCPLGeant4_DIR )
-  #Be sure to pick up location when MCPLGeant4 was installed via "pip
-  #install mcpl-geant4".
+#First we must find both Geant4 and MCPLGeant4 (in that order). MCPLGeant4 is
+#found directly if possible (e.g. via CMAKE_PREFIX_PATH or MCPLGeant4_DIR), and
+#only otherwise via the mcpl-geant4 command (e.g. when mcpl-geant4 was
+#installed with "pip install mcpl-geant4"):
+find_package( Geant4 11.3.0 REQUIRED )
+find_package( MCPLGeant4 0.2.0 QUIET )
+if( NOT MCPLGeant4_FOUND )
   execute_process(
     COMMAND mcpl-geant4 --cmakedir
     OUTPUT_VARIABLE MCPLGeant4_DIR
     OUTPUT_STRIP_TRAILING_WHITESPACE
   )
+  find_package( MCPLGeant4 0.2.0 REQUIRED )
 endif()
-find_package( Geant4 11.3.0 REQUIRED )
-find_package( MCPLGeant4 0.0.1 REQUIRED )
 
 #Now we add our own code, in this case an executable:
 add_executable( "myapp" "example.cc" )
