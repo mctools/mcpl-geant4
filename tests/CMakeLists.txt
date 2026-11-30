@@ -33,7 +33,7 @@ if( NOT DEFINED MCPLGeant4_DIR )
   )
 endif()
 find_package( Geant4 11.3.0 REQUIRED )
-find_package( MCPLGeant4 0.1.0 REQUIRED )
+find_package( MCPLGeant4 0.2.0 REQUIRED )
 
 add_executable( mcplg4testapp mcplg4testapp.cc )
 target_link_libraries( mcplg4testapp MCPLGeant4::MCPLGeant4 ${Geant4_LIBRARIES} )

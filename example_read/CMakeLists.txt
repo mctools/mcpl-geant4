@@ -37,7 +37,7 @@ if( NOT DEFINED MCPLGeant4_DIR )
   )
 endif()
 find_package( Geant4 11.3.0 REQUIRED )
-find_package( MCPLGeant4 0.0.1 REQUIRED )
+find_package( MCPLGeant4 0.2.0 REQUIRED )
 
 #Now we add our own code, in this case an executable:
 add_executable( "myapp" "example.cc" )
