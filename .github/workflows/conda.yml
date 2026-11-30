@@ -58,13 +58,16 @@ jobs:
         run: echo "today=$(/bin/date -u '+%Y%m%d')" >> $GITHUB_OUTPUT
         shell: bash
 
-      - name: Cache Conda env
+      #The conda environment is cached with Geant4 but without MCPL: it is
+      #restored here, and saved right after Geant4 is installed, before MCPL is
+      #installed:
+      - name: Restore cached Conda env
         id: cache
-        uses: actions/cache@v5
+        uses: actions/cache/restore@v5
         with:
           path: ${{ env.CONDA }}/envs
           key:
-            conda-${{ runner.os }}--${{ runner.arch }}--${{
+            conda-nomcpl-${{ runner.os }}--${{ runner.arch }}--${{
             steps.get-date.outputs.today }}-${{ matrix.g4spec }}-${{
             hashFiles('./src/.github/resources/condamcplg4.yml') }}
 
@@ -74,7 +77,14 @@ jobs:
           mamba env update -n anaconda-client-env -f ./src/.github/resources/condamcplg4.yml
           mamba install -n anaconda-client-env "${{ matrix.g4spec }}"
 
-      #MCPL is installed after the cache step, since its packages are small:
+      - name: Save Conda env
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ env.CONDA }}/envs
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      #MCPL is installed after the conda environment is saved to the cache:
       - name: Install MCPL
         run: mamba install -n anaconda-client-env "${{ matrix.mcplspec }}"
 
